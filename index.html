@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#EFF3FB">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<title>음정 점프 게임 🎵</title>
+<style>
+* { box-sizing:border-box; margin:0; padding:0; }
+body { background:#EFF3FB; font-family:'Segoe UI','Malgun Gothic',sans-serif; min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:10px; color:#2B2A3D; }
+.header { width:100%; max-width:960px; background:#FFFFFF; border-radius:12px; padding:10px 16px; display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; border:1px solid #D8DEF0; box-shadow:0 2px 6px rgba(40,50,90,0.06); }
+.title { font-size:1rem; font-weight:700; color:#E08900; }
+.stat { font-size:0.82rem; color:#5B5A78; }
+.btn { padding:6px 14px; border-radius:8px; border:none; cursor:pointer; font-weight:700; font-size:0.8rem; background:#FBC02D; color:#1A1200; }
+.wrap { width:100%; max-width:960px; background:#FFFFFF; border-radius:14px; border:1px solid #D8DEF0; overflow:hidden; position:relative; display:flex; flex-direction:column; box-shadow:0 2px 10px rgba(40,50,90,0.06); }
+canvas { display:block; width:100%; height:auto; touch-action:none; flex-shrink:0; }
+.hint { padding:10px 14px 0; font-size:0.72rem; color:#6B6A88; text-align:center; }
+.quiz { padding:14px 18px; display:none; flex-direction:column; align-items:center; gap:8px; border-top:1px solid #E3E7F5; }
+.quiz.show { display:flex; }
+.quiz-q { font-size:0.82rem; color:#E08900; font-weight:700; }
+.listen-btn { padding:5px 14px; border-radius:8px; border:none; background:#EAEEFA; color:#4A4968; font-weight:700; font-size:0.75rem; cursor:pointer; }
+.quiz-opts { display:flex; gap:8px; }
+.quiz-opt { padding:8px 18px; border-radius:8px; border:none; background:#EAEEFA; color:#2B2A3D; font-weight:700; font-size:0.9rem; cursor:pointer; }
+.quiz-opt.correct { background:#4ADE80; color:#0F2E1A; }
+.quiz-opt.wrong { background:#EF4444; color:#fff; }
+.quiz-opt[disabled] { cursor:default; }
+.overlay { position:absolute; inset:0; background:rgba(30,30,50,0.55); display:none; align-items:center; justify-content:center; flex-direction:column; gap:10px; z-index:10; }
+.overlay.show { display:flex; }
+.overlay h2 { color:#FBC02D; font-size:1.4rem; }
+.overlay p { color:#E5E7F0; font-size:0.85rem; }
+.legend { width:100%; max-width:960px; margin-top:8px; font-size:0.7rem; color:#8584A0; text-align:center; line-height:1.5; padding:0 6px; }
+
+@media (max-width:600px) {
+  body { padding:6px; }
+  .header { flex-wrap:wrap; gap:6px; padding:8px 12px; justify-content:center; text-align:center; }
+  .title { width:100%; font-size:0.95rem; }
+  .stat { font-size:0.72rem; }
+  .hint { font-size:0.68rem; padding:8px 10px 0; }
+  .quiz { padding:10px 10px 14px; }
+  .quiz-q { font-size:0.76rem; text-align:center; }
+  .quiz-opts { flex-wrap:wrap; justify-content:center; gap:6px; }
+  .quiz-opt { padding:9px 14px; font-size:0.95rem; flex:1 1 40%; min-width:64px; }
+  .listen-btn { font-size:0.72rem; padding:6px 12px; }
+  .legend { font-size:0.65rem; }
+}
+</style>
+</head>
+<body>
+<div class="header">
+  <div class="title">🎵 음정 점프 게임</div>
+  <div class="stat">스코어: <span id="score" style="color:#FBDE37;font-weight:700">0</span> &nbsp;|&nbsp; 콤보: <span id="combo" style="color:#4ADE80;font-weight:700">0</span> &nbsp;|&nbsp; 라이프: <span id="lives">❤️❤️❤️</span></div>
+  <button class="btn" onclick="restart()">다시 시작</button>
+</div>
+
+<div class="wrap" id="wrap">
+  <canvas id="cv" width="960" height="820"></canvas>
+  <div class="hint" id="hint">서두르지 않아도 돼요. 음을 들어보고, 다음 음까지의 음정을 고르면 캐릭터가 점프합니다.</div>
+  <div class="quiz" id="quiz">
+    <div class="quiz-q" id="quizQ">다음 음까지의 음정은 무엇일까요?</div>
+    <button class="listen-btn" id="listenBtn" onclick="listenPair()">🔊 두 음 들어보기</button>
+    <div class="quiz-opts" id="quizOpts"></div>
+  </div>
+  <div class="overlay" id="overlay">
+    <h2 id="overTitle">게임 오버</h2>
+    <p id="overDesc"></p>
+    <button class="btn" onclick="restart()">다시 시작</button>
+  </div>
+</div>
+<div class="legend">m2=반음 · M2=온음 · m3·M3 · P4 · A4 · P5 · m6·M6 · m7·M7 · P8(완전8도) — 점프 후 들린 음정을 맞혀서 스코어를 쌓으세요.</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+// ───────────────────────── 오디오 (지원되지 않는 환경에서도 게임 자체는 항상 동작하도록 방어적으로 초기화) ─────────────────────────
+let actx = null;
+try { actx = new (window.AudioContext||window.webkitAudioContext)(); } catch(e) { actx = null; }
+function unlockAudio() { try { if (actx && actx.state === 'suspended') actx.resume(); } catch(e) {} }
+window.addEventListener('pointerdown', unlockAudio);
+window.addEventListener('keydown', unlockAudio);
+window.addEventListener('touchstart', unlockAudio);
+function playTone(midi, dur=0.35, delay=0, peak=0.22) {
+  if (!actx) return;
+  try {
+    const freq = 440 * Math.pow(2, (midi-69)/12);
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.value = 0.001;
+    o.connect(g); g.connect(actx.destination);
+    const t0 = actx.currentTime + delay;
+    g.gain.exponentialRampToValueAtTime(peak, t0+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
+    o.start(t0); o.stop(t0+dur+0.05);
+  } catch(e) {}
+}
+function playSfx(type) {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.connect(g); g.connect(actx.destination);
+    const t0 = actx.currentTime;
+    if (type==='jump') { o.type='square'; o.frequency.setValueAtTime(280,t0); o.frequency.exponentialRampToValueAtTime(560,t0+0.12); g.gain.value=0.08; g.gain.exponentialRampToValueAtTime(0.0001,t0+0.15); o.start(t0); o.stop(t0+0.16); }
+    else if (type==='fail') { o.type='sawtooth'; o.frequency.setValueAtTime(220,t0); o.frequency.exponentialRampToValueAtTime(60,t0+0.4); g.gain.value=0.12; g.gain.exponentialRampToValueAtTime(0.0001,t0+0.45); o.start(t0); o.stop(t0+0.46); }
+    else if (type==='success') { o.type='sine'; o.frequency.setValueAtTime(660,t0); o.frequency.setValueAtTime(880,t0+0.08); g.gain.value=0.1; g.gain.exponentialRampToValueAtTime(0.0001,t0+0.3); o.start(t0); o.stop(t0+0.3); }
+  } catch(e) {}
+}
+
+// ───────────────────────── 음정 정의 ─────────────────────────
+// 거리(반음 수)만으로는 A4/d5처럼 이명동음 음정을 구분할 수 없으므로,
+// 화면에 표시되는 음이름(항상 샵 표기)을 그대로 글자 거리로 환산해 도수/성질을 계산한다.
+const INTERVALS = [
+  {sym:'m2', semis:1}, {sym:'M2', semis:2}, {sym:'m3', semis:3}, {sym:'M3', semis:4},
+  {sym:'P4', semis:5}, {sym:'A4', semis:6}, {sym:'d5', semis:6}, {sym:'P5', semis:7},
+  {sym:'m6', semis:8}, {sym:'M6', semis:9}, {sym:'m7', semis:10}, {sym:'M7', semis:11}, {sym:'P8', semis:12},
+];
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function noteName(midi){ return NOTE_NAMES[((midi%12)+12)%12] + (Math.floor(midi/12)-1); }
+
+const LETTER_ORDER = ['C','D','E','F','G','A','B'];
+const LETTER_BASE_SEMI = [0,2,4,5,7,9,11];
+function letterInfo(midi) {
+  const name = noteName(midi);
+  const letter = name[0];
+  const octave = Math.floor(midi/12)-1;
+  const letterIdx = LETTER_ORDER.indexOf(letter);
+  return { letterIdx, continuousIdx: octave*7 + letterIdx };
+}
+// 보이는 음이름(글자) 거리 기준으로 도수와 성질을 계산 -> 예: A→D#(아래)는 5도 자리이므로 d5, A→Eb처럼 4도 자리로 잘못 세면 A4가 되는 오류를 방지
+function intervalFromNotes(fromMidi, toMidi) {
+  const a = letterInfo(fromMidi), b = letterInfo(toMidi);
+  const number = Math.abs(b.continuousIdx - a.continuousIdx) + 1;
+  const semis = Math.abs(toMidi - fromMidi);
+  const within = ((number-1) % 7) + 1;
+  const octaves = Math.floor((number-1) / 7);
+  const base = LETTER_BASE_SEMI[within-1] + 12*octaves;
+  const diff = semis - base;
+  const isPerfectType = within===1 || within===4 || within===5;
+  let quality;
+  if (isPerfectType) quality = diff===0 ? 'P' : diff===1 ? 'A' : diff===-1 ? 'd' : (diff>1 ? 'AA' : 'dd');
+  else quality = diff===0 ? 'M' : diff===-1 ? 'm' : diff===1 ? 'A' : (diff===-2 ? 'd' : (diff>1 ? 'AA' : 'dd'));
+  return { sym: quality+number, number, quality, semis };
+}
+
+// ───────────────────────── 레벨(스테이지) 생성 ─────────────────────────
+const START_MIDI = 60; // C4
+const PX_PER_SEMI = 22;
+const PLAT_SPACING = 230;
+const PLAT_W = 150;
+const GROUND_Y = 540;
+const NUM_STEPS = 14;
+const JUMP_MS = 1100;
+
+let stage = [];
+function genStage() {
+  stage = [];
+  let midi = START_MIDI;
+  stage.push({ midi, x: 90 });
+  for (let i=1;i<=NUM_STEPS;i++) {
+    const iv = INTERVALS[Math.floor(Math.random()*INTERVALS.length)];
+    let dir = Math.random()<0.5 ? -1 : 1;
+    let next = midi + dir*iv.semis;
+    if (next < 48 || next > 84) { dir = -dir; next = midi + dir*iv.semis; }
+    stage.push({ midi:next, x: 90 + i*PLAT_SPACING });
+    midi = next;
+  }
+}
+function platY(midi){ return GROUND_Y - (midi-START_MIDI)*PX_PER_SEMI; }
+
+// ───────────────────────── 게임 상태 ─────────────────────────
+let player, camX, score, combo, lives, gameOver, curIdx, jumping, jumpFrom, jumpTo, jumpStart, awaitingQuiz, playerExpr;
+
+function resetPlayer() {
+  player = { x: stage[0].x, y: platY(stage[0].midi) };
+  camX = 0; curIdx = 0; jumping = false; awaitingQuiz = false; playerExpr = 'neutral';
+}
+
+function newRun() {
+  genStage();
+  score = 0; combo = 0; lives = 3; gameOver = false;
+  resetPlayer();
+  updateHUD();
+  document.getElementById('overlay').classList.remove('show');
+  playTone(stage[0].midi);
+  startQuiz();
+}
+function restart(){ newRun(); }
+
+function updateHUD() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('combo').textContent = combo;
+  document.getElementById('lives').textContent = '❤️'.repeat(Math.max(lives,0));
+}
+
+function listenPair() {
+  const fromMidi = stage[curIdx].midi, toMidi = stage[curIdx+1].midi;
+  playTone(fromMidi, 0.9, 0, 0.4);
+  playTone(toMidi, 0.9, 1.05, 0.4);
+}
+
+// ───────────────────────── 점프(천천히, 정답을 맞춘 뒤에만) ─────────────────────────
+function startJump() {
+  jumping = true;
+  jumpFrom = stage[curIdx];
+  jumpTo = stage[curIdx+1];
+  jumpStart = performance.now();
+  playSfx('jump');
+  playTone(jumpFrom.midi, 0.4, 0, 0.3);
+}
+
+function finishJump() {
+  jumping = false;
+  curIdx += 1;
+  player.x = jumpTo.x; player.y = platY(jumpTo.midi);
+  playTone(jumpTo.midi);
+
+  if (lives <= 0) {
+    gameOver = true;
+    showOverlay('💥 게임 오버', `스코어 ${score}점 — 음정을 더 들어보고 다시 도전해보세요.`);
+    return;
+  }
+  if (curIdx+1 >= stage.length) {
+    gameOver = true;
+    showOverlay('🏆 스테이지 클리어!', `최종 스코어 ${score}점 — 모든 음정을 맞췄습니다!`);
+    return;
+  }
+  startQuiz();
+}
+
+// ───────────────────────── 퀴즈(음정 맞히기, 시간제한 없음) ─────────────────────────
+function startQuiz() {
+  awaitingQuiz = true;
+  playerExpr = 'neutral';
+  const fromMidi = stage[curIdx].midi, toMidi = stage[curIdx+1].midi;
+  const correct = intervalFromNotes(fromMidi, toMidi);
+  const pool = INTERVALS.filter(iv=>iv.sym!==correct.sym);
+  const distractors = shuffle(pool).slice(0,3);
+  const opts = shuffle([correct, ...distractors]);
+
+  const optsEl = document.getElementById('quizOpts');
+  optsEl.innerHTML = '';
+  opts.forEach(iv=>{
+    const b = document.createElement('button');
+    b.className = 'quiz-opt';
+    b.textContent = iv.sym;
+    b.onclick = ()=>answerQuiz(iv.sym===correct.sym, b, correct.sym);
+    optsEl.appendChild(b);
+  });
+  document.getElementById('quiz').classList.add('show');
+  listenPair();
+}
+
+function answerQuiz(isCorrect, btnEl, correctSym) {
+  const opts = document.querySelectorAll('.quiz-opt');
+  opts.forEach(b=>{ b.disabled = true; if (b.textContent===correctSym) b.classList.add('correct'); });
+  if (!isCorrect) btnEl.classList.add('wrong');
+
+  if (isCorrect) {
+    score += 10 + combo*2;
+    combo += 1;
+    playerExpr = 'happy';
+    playSfx('success');
+  } else {
+    combo = 0;
+    lives -= 1;
+    playerExpr = 'sad';
+    playSfx('fail');
+  }
+  updateHUD();
+
+  setTimeout(()=>{
+    document.getElementById('quiz').classList.remove('show');
+    awaitingQuiz = false;
+    startJump();
+  }, 1100);
+}
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
+  return a;
+}
+
+function showOverlay(title, desc) {
+  document.getElementById('overTitle').textContent = title;
+  document.getElementById('overDesc').textContent = desc;
+  document.getElementById('overlay').classList.add('show');
+}
+
+// ───────────────────────── 메인 루프 ─────────────────────────
+function loop(t) {
+  update(t);
+  render(t);
+  requestAnimationFrame(loop);
+}
+
+function update(t) {
+  if (jumping) {
+    const ratio = Math.min((t-jumpStart)/JUMP_MS, 1);
+    const fromY = platY(jumpFrom.midi), toY = platY(jumpTo.midi);
+    const arc = 50 * 4*ratio*(1-ratio);
+    player.x = jumpFrom.x + (jumpTo.x-jumpFrom.x)*ratio;
+    player.y = fromY + (toY-fromY)*ratio - arc;
+    if (ratio >= 1) finishJump();
+  }
+  camX += ((player.x - 220) - camX) * 0.1;
+}
+
+// ───────────────────────── 렌더 ─────────────────────────
+const PLAYER_SCALE = 2.5;
+function drawPlayer(t) {
+  const bob = jumping ? 0 : Math.sin(t/350)*2;
+  const r = 16;
+  const footOffsetLocal = r + 13; // 몸통 중심에서 발끝까지의 로컬 거리 -> 발이 발판 윗면(player.y)에 닿도록 origin을 역산
+  const originY = player.y - footOffsetLocal*PLAYER_SCALE + bob;
+
+  ctx.save();
+  ctx.translate(player.x, originY);
+  ctx.scale(PLAYER_SCALE, PLAYER_SCALE);
+  const cx = 0, cy = 0;
+
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#C97B4A';
+  ctx.lineWidth = 3.5;
+  // 다리
+  ctx.beginPath(); ctx.moveTo(cx-6, cy+r-3); ctx.lineTo(cx-12, cy+r+13); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx+6, cy+r-3); ctx.lineTo(cx+12, cy+r+13); ctx.stroke();
+  // 팔
+  const armSwing = jumping ? -10 : Math.sin(t/350)*3;
+  ctx.beginPath(); ctx.moveTo(cx-r+2, cy+2); ctx.lineTo(cx-r-9, cy+armSwing); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx+r-2, cy+2); ctx.lineTo(cx+r+9, cy+armSwing); ctx.stroke();
+
+  // 몸통
+  ctx.fillStyle = '#FCA5A5';
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#E07A7A'; ctx.lineWidth = 1.5; ctx.stroke();
+
+  // 눈
+  ctx.fillStyle = '#3A2A2A';
+  ctx.beginPath(); ctx.arc(cx-5, cy-4, 2.4, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx+5, cy-4, 2.4, 0, Math.PI*2); ctx.fill();
+
+  // 입 — 정답: 웃는 표정, 오답: 우는 표정, 그 외: 무표정
+  ctx.strokeStyle = '#3A2A2A';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (playerExpr === 'happy') ctx.arc(cx, cy+2, 5, 0.15*Math.PI, 0.85*Math.PI);
+  else if (playerExpr === 'sad') ctx.arc(cx, cy+10, 5, 1.15*Math.PI, 1.85*Math.PI);
+  else { ctx.moveTo(cx-4, cy+6); ctx.lineTo(cx+4, cy+6); }
+  ctx.stroke();
+
+  // 눈물 (오답일 때)
+  if (playerExpr === 'sad') {
+    ctx.fillStyle = '#5BAFE8';
+    ctx.beginPath();
+    ctx.moveTo(cx+6, cy-2);
+    ctx.quadraticCurveTo(cx+9, cy+4, cx+6, cy+7);
+    ctx.quadraticCurveTo(cx+3, cy+4, cx+6, cy-2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function render(t) {
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = '#F7F9FF';
+  ctx.fillRect(0,0,W,H);
+
+  ctx.save();
+  ctx.translate(-camX, 0);
+
+  const staffNotes = [64,67,71,74,77];
+  ctx.strokeStyle = 'rgba(70,75,120,0.55)';
+  ctx.lineWidth = 2;
+  staffNotes.forEach(m=>{
+    const y = platY(m);
+    ctx.beginPath();
+    ctx.moveTo(camX-50, y);
+    ctx.lineTo(camX+W+50, y);
+    ctx.stroke();
+  });
+
+  stage.forEach((p, i)=>{
+    const y = platY(p.midi);
+    const passed = i < curIdx;
+    const isCurrent = i === curIdx;
+    ctx.fillStyle = passed ? '#C7CCE6' : (isCurrent ? '#FBC02D' : '#4ADE80');
+    ctx.fillRect(p.x-PLAT_W/2, y, PLAT_W, 34);
+    ctx.fillStyle = '#1A1A2E';
+    ctx.font = 'bold 36px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(noteName(p.midi), p.x, y+27);
+  });
+
+  drawPlayer(t);
+
+  ctx.restore();
+}
+
+newRun();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
